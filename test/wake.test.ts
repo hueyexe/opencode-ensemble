@@ -195,6 +195,53 @@ describe("wakeLeadIfPending (issues #48, #57)", () => {
     }
   })
 
+  test("a competing winner already covering both messages needs no trailing wake", async () => {
+    sendMessage(deps.db, { teamId: "t1", from: "alice", to: "lead", content: "first" })
+    const options = { cooldownMs: 30 }
+    const pending = wakeLeadIfPending(deps.client, deps.db, "t1", options)
+    sendMessage(deps.db, { teamId: "t1", from: "alice", to: "lead", content: "second" })
+    const next = wakeLeadIfPending(deps.client, deps.db, "t1", options)
+    deps.db.run("UPDATE team SET last_wake_at = ? WHERE id = 't1'", [Date.now()])
+    expect(await Promise.all([pending, next])).toEqual([false, false])
+    await new Promise(resolve => setTimeout(resolve, 90))
+    expect(wakes(deps)).toHaveLength(0)
+  })
+
+  for (const drain of [false, true]) {
+    test(`a new message during a losing lookup is rechecked after cooldown (drained=${drain})`, async () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), "ensemble-followup-"))
+      const file = path.join(dir, "ensemble.db")
+      const waiting = new BunDatabase(file)
+      const winner = new BunDatabase(file)
+      try {
+        applyMigrations(waiting)
+        insertTeam(waiting, "t1", "my-team", "lead-sess")
+        const first = sendMessage(waiting, { teamId: "t1", from: "alice", to: "lead", content: "first" })
+        const options = { cooldownMs: 30 }
+        const pending = wakeLeadIfPending(deps.client, waiting, "t1", options)
+        // V2 claims synchronously while V1 is still resolving its selection.
+        const other = setupDeps(winner)
+        other.client.agent = { readOnly: async () => undefined }
+        const claimed = wakeLeadIfPending(other.client, winner, "t1", options)
+        markDelivered(winner, first)
+        const second = sendMessage(waiting, { teamId: "t1", from: "alice", to: "lead", content: "second" })
+        const next = wakeLeadIfPending(deps.client, waiting, "t1", options)
+        expect(await Promise.all([pending, claimed, next])).toEqual([false, true, false])
+        expect(wakes(other)).toHaveLength(1)
+        expect(wakes(deps)).toHaveLength(0)
+        if (drain) markDelivered(winner, second)
+        await new Promise(resolve => setTimeout(resolve, 90))
+        expect(wakes(deps)).toHaveLength(drain ? 0 : 1)
+      } finally {
+        resetWakeState(waiting)
+        resetWakeState(winner)
+        waiting.close()
+        winner.close()
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  }
+
   test("a late selection cannot repeat a wake after its cooldown expires", async () => {
     sendMessage(deps.db, { teamId: "t1", from: "alice", to: "lead", content: "first" })
     const pending = wakeLeadIfPending(deps.client, deps.db, "t1")
