@@ -153,8 +153,8 @@ export async function wakeLeadIfPending(
     // Re-check after the async lookups: the team may have been archived or
     // purged, or the lead may have drained the inbox in the meantime.
     const after = pendingLeadWake(db, teamId)
-    if (!after) {
-      log(`wake:skip team=${teamId} reason=drained`)
+    if (!after || states.get(db) !== state || after.leadSessionID !== before.leadSessionID) {
+      log(`wake:skip team=${teamId} reason=drained-or-changed`)
       return false
     }
     if (!options.force && leadIsBusy(after.leadStatus)) {
@@ -162,13 +162,30 @@ export async function wakeLeadIfPending(
       return false
     }
 
+    // The in-flight set is local to one connection. Another worktree can
+    // win the cooldown while we await selection, or between our last read
+    // and this write. Claim and check eligibility in one SQLite statement.
+    const claimedAt = Date.now()
+    const claim = db.run(
+      `UPDATE team SET last_wake_at = ?
+       WHERE id = ? AND status = 'active' AND lead_session_id = ?
+         AND (? = 1 OR (last_wake_at = ? AND lead_status NOT IN ('busy', 'retry')))
+         AND EXISTS (
+           SELECT 1 FROM team_message
+           WHERE team_id = team.id AND to_name = 'lead' AND read = 0 AND delivered = 0
+             AND wake_suppressed = 0
+         )`,
+      [claimedAt, teamId, after.leadSessionID, options.force ? 1 : 0, before.lastWakeAt],
+    )
+    // The winner owns this batch. Only a fresh cooldown skip should
+    // schedule a trailing wake, not a lost race for the same message.
+    if (claim.changes === 0) return false
+
     const pendingTimer = state.timers.get(teamId)
     if (pendingTimer) {
       clearTimeout(pendingTimer)
       state.timers.delete(teamId)
     }
-    // Persisted, not in-memory: worktree teammate instances share this DB.
-    db.run("UPDATE team SET last_wake_at = ? WHERE id = ? AND status = 'active'", [Date.now(), teamId])
     const senderText = after.senders.length > 0 ? ` from ${after.senders.join(", ")}` : ""
     client.session.promptAsync({
       sessionID: after.leadSessionID,
