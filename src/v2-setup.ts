@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs"
+import path from "node:path"
 import type { Database } from "./db"
 import { createDb, getDbPath } from "./db"
 import type { MemberRegistry, DescendantTracker } from "./state"
@@ -95,7 +97,9 @@ export async function setupEnsemble(
   ctx: V2SetupContext,
   options: SetupOptions = {},
 ): Promise<EnsembleHandle> {
-  const db = createDb(options.dbPath ?? getDbPath())
+  const dbPath = options.dbPath ?? getDbPath()
+  if (options.dbPath === undefined) mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 })
+  const db = createDb(dbPath)
   const config = loadConfig(ctx.location.directory)
   // A stale busy status from a previous process would suppress wakes forever.
   // Reset active teams to idle at startup; the next status event corrects it.
