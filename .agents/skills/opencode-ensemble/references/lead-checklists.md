@@ -20,6 +20,7 @@ If more than two items are unknown, spawn one scout first.
 - Call `team_create` before `team_spawn`.
 - Add shared tasks with `team_tasks_add` before assigning task IDs.
 - Spawn teammates one at a time and wait for each tool result.
+- Commit lead-side edits a teammate depends on before spawning it; worktree teammates start at the lead's committed `HEAD`.
 - Keep teammate prompts focused and under one clear responsibility.
 - Tell teammates what to report, not just what to do.
 - Do not describe lead-only tools in teammate prompts.
