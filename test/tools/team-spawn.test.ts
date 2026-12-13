@@ -1394,4 +1394,27 @@ describe("V2 isolated teammate spawn", () => {
       else process.env.SPAWN_TIMEOUT_MS = oldTimeout
     }
   })
+
+  test("rolls back a moved child whose session.wait never settles once the spawn times out", async () => {
+    const { ctx, calls, deps } = setupV2()
+    const completed = Promise.withResolvers<void>()
+    const provision = deps.client.createIsolatedSession!
+    ctx.session.wait = async () => {
+      calls.push("wait")
+      await new Promise<never>(() => {})
+    }
+    deps.client.createIsolatedSession = (input) => provision(input).finally(() => completed.resolve())
+    const oldTimeout = process.env.SPAWN_TIMEOUT_MS
+    process.env.SPAWN_TIMEOUT_MS = "250"
+    try {
+      await expect(executeTeamSpawn(deps, { name: "builder", prompt: "Implement change" }, "lead-sess")).rejects.toThrow(/timed out/)
+      await completed.promise
+      expect(calls).toEqual(["worktree", "create", "move", "wait", "remove session", "remove worktree"])
+      expect(deps.registry.isTeamSession("child-sess")).toBe(false)
+      expect(await git(root, ["branch", "--list", "ensemble-*"])).toBe("")
+    } finally {
+      if (oldTimeout === undefined) delete process.env.SPAWN_TIMEOUT_MS
+      else process.env.SPAWN_TIMEOUT_MS = oldTimeout
+    }
+  }, 5000)
 })

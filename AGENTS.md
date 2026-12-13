@@ -56,7 +56,7 @@ The plugin supports both hosts from one package: V1 hosts call the exported
 All 14 tool implementations, the state machine, and SQLite persistence are
 shared — the `src/v2-*.ts` modules adapt the V2 plugin context onto them:
 
-- `v2-client.ts` — V2 ctx → shared PluginClient adapter (permissions, worktree bridge, synthetic wakes)
+- `v2-client.ts` — V2 ctx → shared PluginClient adapter (permissions, isolated worktree sessions, synthetic wakes)
 - `v2-events.ts` — V2 server events → shared member state machine
 - `v2-setup.ts` — setup wiring: db, hooks, RPC, nudges, dashboard, tools
 - `v2-tools.ts` — the 14 tools on the V2 tool transform (JSON Schema)

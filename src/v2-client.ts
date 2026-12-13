@@ -92,6 +92,15 @@ async function sessionIsIn(info: SessionInfo | undefined, directory: string): Pr
   return await realpath(info.location.directory).catch(() => undefined) === directory
 }
 
+/** Settle with `promise`, or reject with the abort reason once `signal` aborts. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  const aborted = Promise.withResolvers<never>()
+  const onAbort = () => aborted.reject(signal.reason)
+  signal.addEventListener("abort", onAbort, { once: true })
+  return Promise.race([promise, aborted.promise]).finally(() => signal.removeEventListener("abort", onAbort))
+}
+
 /** Concatenate the text parts of a promptAsync payload into one string. */
 function joinParts(parts: Array<{ type: "text"; text: string }>): string {
   return parts
@@ -199,7 +208,7 @@ export function createV2Client(ctx: V2Context, deps: V2ClientDeps = {}): PluginC
           }
           signal.throwIfAborted()
           await ctx.session.move({ sessionID, directory, delivery: "queue" })
-          await ctx.session.wait({ sessionID })
+          await untilAborted(ctx.session.wait({ sessionID }), signal)
           const moved = await ctx.session.get({ sessionID }) as SessionInfo | undefined
           if (!await sessionIsIn(moved, directory)) {
             throw new Error(`Child session "${sessionID}" did not move to worktree directory "${directory}"`)
