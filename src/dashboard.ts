@@ -193,6 +193,17 @@ export interface DashboardServer {
   stop(force?: boolean): void
 }
 
+/**
+ * Browser URL for the dashboard, or null when it is disabled (port 0).
+ * Loopback and wildcard binds are reached via localhost.
+ */
+export function dashboardUrl(port: number, host: string): string | null {
+  if (port === 0) return null
+  const local = ["127.0.0.1", "0.0.0.0", "::", "localhost", ""].includes(host)
+  const name = local ? "localhost" : host.includes(":") ? `[${host}]` : host
+  return `http://${name}:${port}/`
+}
+
 /** Optional dependencies for the dashboard server. */
 export interface DashboardOptions {
   /** Network interface to bind (defaults to loopback). */
