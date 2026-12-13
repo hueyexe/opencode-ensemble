@@ -125,7 +125,8 @@ export async function registerV2Tools(domain: V2ToolDomain, deps: ToolDeps): Pro
         type: "object",
         properties: {
           to: str("Recipient name ('lead' or teammate name)"),
-          text: str("Message content (max 10KB). Optional only when 'model' is provided."),
+          request_id: str("Plain messages only. Reuse this key with identical text for a safe retry or omit text to check delivery status."),
+          text: str("Message content (max 10KB). Optional for model updates or request_id lookups."),
           approve: bool("Approve a teammate's plan (only when recipient has plan_approval='pending')", false),
           reject: str("Reject a teammate's plan with reason (only when recipient has plan_approval='pending')"),
           force: bool("Lead only. Re-activate a teammate who already reported task completion.", false),
@@ -135,6 +136,7 @@ export async function registerV2Tools(domain: V2ToolDomain, deps: ToolDeps): Pro
         additionalProperties: false,
       },
       execute: run(executeTeamMessage, (sessionID, args) => {
+        if (args.request_id && args.text === undefined) return
         const to = args.to ?? ""
         deps.progressTracker.recordMessage(sessionID)
         if (to !== "lead") deps.progressTracker.recordPeerMessage(sessionID)

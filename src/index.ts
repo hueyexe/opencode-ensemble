@@ -457,7 +457,8 @@ const plugin: Plugin = async (input) => {
           "When updating a model, 'text' is optional; omit it to change the model without sending a message.",
         args: {
           to: tool.schema.string().describe("Recipient name ('lead' or teammate name)"),
-          text: tool.schema.string().optional().describe("Message content (max 10KB). Optional only when 'model' is provided."),
+          request_id: tool.schema.string().optional().describe("Plain messages only. Reuse this key with identical text for a safe retry or omit text to check delivery status."),
+          text: tool.schema.string().optional().describe("Message content (max 10KB). Optional for model updates or request_id lookups."),
           approve: tool.schema.boolean().optional().describe("Approve a teammate's plan (only when recipient has plan_approval='pending')"),
           reject: tool.schema.string().optional().describe("Reject a teammate's plan with reason (only when recipient has plan_approval='pending')"),
           force: tool.schema.boolean().optional().describe("Lead only. Re-activate a teammate who already reported task completion (normally their session won't be woken again). Use for legitimate follow-on work — e.g. the next round of a multi-round debate — not for courtesy replies."),
@@ -465,6 +466,7 @@ const plugin: Plugin = async (input) => {
         },
         async execute(args, ctx) {
           const result = await executeTeamMessage(deps, args, ctx.sessionID)
+          if (args.request_id && args.text === undefined) return result
           // Track message activity for stall detection
           progressTracker.recordMessage(ctx.sessionID)
           // Track peer messages for chatty detection

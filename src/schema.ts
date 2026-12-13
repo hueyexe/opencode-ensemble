@@ -218,6 +218,11 @@ export const MIGRATIONS: string[] = [
   // system prompt and team_results, but never count toward a wake, so the idle
   // backstop cannot queue one that lands after cleanup (#48).
   `ALTER TABLE team_message ADD COLUMN wake_suppressed INTEGER NOT NULL DEFAULT 0;`,
+  // Migration 14: retry keys belong to the sender's direct-message stream.
+  `ALTER TABLE team_message ADD COLUMN request_id TEXT;
+   ALTER TABLE team_message ADD COLUMN dispatch_failed INTEGER NOT NULL DEFAULT 0;
+   CREATE UNIQUE INDEX team_message_request_idx ON team_message(team_id, from_name, to_name, request_id)
+     WHERE request_id IS NOT NULL;`,
 ]
 
 /**

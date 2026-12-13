@@ -856,7 +856,7 @@ describe("stress: completion loop prevention (issue #3)", () => {
     // Now lead's message goes through
     deps.client.calls.length = 0
     const delivered = await executeTeamMessage(deps, { to: "dave", text: "do one more thing" }, lead)
-    expect(delivered).toBe("Message sent to dave.")
+    expect(delivered).toContain("Message queued for dave (id=")
     const promptCalls = deps.client.calls.filter(c => c.method === "session.promptAsync")
     expect(promptCalls).toHaveLength(1)
   })

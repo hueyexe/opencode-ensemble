@@ -152,7 +152,7 @@ describe("issue #3: completion loop prevention", () => {
     const result = await executeTeamMessage(deps, { to: "grace", text: "use the v2 endpoint" }, leadSession)
 
     // Message was delivered via promptAsync (not blocked)
-    expect(result).toBe("Message sent to grace.")
+    expect(result).toContain("Message queued for grace (id=")
     const promptCalls = deps.client.calls.filter(c => c.method === "session.promptAsync")
     expect(promptCalls).toHaveLength(1)
   })
@@ -170,7 +170,7 @@ describe("issue #3: completion loop prevention", () => {
 
     // With force:true, delivery proceeds despite the completion flag
     const forced = await executeTeamMessage(deps, { to: "henry", text: "round 2 debate prompt", force: true }, leadSession)
-    expect(forced).toBe("Message sent to henry.")
+    expect(forced).toContain("Message queued for henry (id=")
     const promptCalls = deps.client.calls.filter(c => {
       if (c.method !== "session.promptAsync") return false
       const args = c.args[0] as { sessionID: string }

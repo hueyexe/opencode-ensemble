@@ -34,15 +34,49 @@ export interface MessageRow {
  * Throws if content exceeds 10KB.
  */
 export function sendMessage(db: Database, input: SendMessageInput): string {
+  const id = insertDirectMessage(db, input)
+  if (!id) throw new Error("Unable to store message")
+  return id
+}
+
+function insertDirectMessage(db: Database, input: SendMessageInput, requestId?: string): string | undefined {
   if (new TextEncoder().encode(input.content).length > MAX_CONTENT_BYTES) {
     throw new Error("Message content exceeds 10KB limit")
   }
   const id = generateId("msg")
-  db.run(
-    "INSERT INTO team_message (id, team_id, from_name, to_name, content, delivered, time_created) VALUES (?, ?, ?, ?, ?, 0, ?)",
-    [id, input.teamId, input.from, input.to, input.content, Date.now()]
+  const result = db.run(
+    `INSERT INTO team_message (id, team_id, from_name, to_name, content, time_created, request_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(team_id, from_name, to_name, request_id) WHERE request_id IS NOT NULL DO NOTHING`,
+    [id, input.teamId, input.from, input.to, input.content, Date.now(), requestId ?? null]
   )
-  return id
+  return result.changes ? id : undefined
+}
+
+/** The insert wins the right to dispatch. No check-then-send race across worktrees. */
+export function queueDirectMessage(
+  db: Database, teamId: string, from: string, to: string, requestId: string, text?: string,
+): { id: string } | { status: string } {
+  if (typeof requestId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) {
+    throw new Error("Invalid request_id")
+  }
+  if (text !== undefined) {
+    const id = insertDirectMessage(db, { teamId, from, to, content: text }, requestId)
+    if (id) return { id }
+  }
+
+  const row = db.query(
+    `SELECT id, content, read, delivered, dispatch_failed FROM team_message
+     WHERE team_id = ? AND from_name = ? AND to_name = ? AND request_id = ?`
+  ).get(teamId, from, to, requestId) as
+    { id: string; content: string; read: number; delivered: number; dispatch_failed: number } | null
+  if (!row) throw new Error("No matching message for this request_id.")
+  if (text !== undefined && text !== row.content) throw new Error("request_id already used with different text.")
+  let state = "queued, delivery unconfirmed"
+  if (row.read) state = "read via team_results"
+  else if (row.delivered) state = "accepted for delivery"
+  else if (row.dispatch_failed) state = "prompt failed, delivery unconfirmed"
+  return { status: `Message ${row.id} for ${to}: ${state}. No new dispatch.` }
 }
 
 /**
@@ -62,13 +96,14 @@ export function broadcastMessage(db: Database, input: BroadcastMessageInput): st
 }
 
 /**
- * Get all undelivered messages for a team. Messages already read via
+ * Get messages eligible for automatic redelivery. Keyed attempts stay in the inbox
+ * because a lost reply cannot prove the transport did not enqueue them. Messages already read via
  * team_results are excluded — re-injecting or re-sending them would duplicate
  * content the recipient has already seen.
  */
 export function getUndeliveredMessages(db: Database, teamId: string): MessageRow[] {
   return db.query(
-    "SELECT * FROM team_message WHERE team_id = ? AND read = 0 AND delivered = 0 ORDER BY time_created ASC"
+    "SELECT * FROM team_message WHERE team_id = ? AND read = 0 AND delivered = 0 AND request_id IS NULL ORDER BY time_created ASC"
   ).all(teamId) as MessageRow[]
 }
 
