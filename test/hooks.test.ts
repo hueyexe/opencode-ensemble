@@ -63,6 +63,22 @@ describe("handleSessionStatusEvent", () => {
     expect(row.execution_status).toBe("idle")
   })
 
+  test("keeps a shut-down member shut down when a duplicate idle event arrives", () => {
+    // V2 runs one plugin instance per location. A worker in its own worktree
+    // has two instances sharing this DB, and both receive the same idle event.
+    insertTeam(db, "t1", "my-team", "lead-sess")
+    insertMember(db, "t1", "alice", "sess-1", "shutdown_requested", "running")
+    registry.register("t1", "alice", "sess-1")
+
+    const first = handleSessionStatusEvent(db, registry, "sess-1", "idle")
+    const second = handleSessionStatusEvent(db, registry, "sess-1", "idle")
+
+    expect(first?.to).toBe("shutdown")
+    expect(second).toBeUndefined()
+    const row = db.query("SELECT status FROM team_member WHERE session_id = ?").get("sess-1") as { status: string }
+    expect(row.status).toBe("shutdown")
+  })
+
   test("releases in_progress tasks when a shutdown_requested member finally goes idle", () => {
     insertTeam(db, "t1", "my-team", "lead-sess")
     insertMember(db, "t1", "alice", "sess-1", "shutdown_requested", "running")

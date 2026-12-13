@@ -70,6 +70,10 @@ export function handleSessionStatusEvent(
   if (!member) return undefined
 
   if (status === "idle") {
+    // `shutdown` is terminal. V2 runs one plugin instance per location, so a
+    // worktree teammate's idle event arrives twice; the second must not
+    // resurrect the member as ready.
+    if (member.status === "shutdown") return undefined
     const newStatus = member.status === "shutdown_requested" ? "shutdown" : "ready"
     if (member.status === newStatus) return undefined
     db.run(
