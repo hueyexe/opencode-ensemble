@@ -1,5 +1,5 @@
 import type { ToolDeps } from "./types"
-import { executeTeamCreate } from "./tools/team-create"
+import { executeTeamCreate, PROJECT_NAME_DESCRIPTION } from "./tools/team-create"
 import { executeTeamSpawn } from "./tools/team-spawn"
 import { executeTeamMessage } from "./tools/team-message"
 import { executeTeamBroadcast } from "./tools/team-broadcast"
@@ -85,7 +85,7 @@ export async function registerV2Tools(domain: V2ToolDomain, deps: ToolDeps): Pro
         type: "object",
         properties: {
           name: str("Team name (lowercase alphanumeric with hyphens, 1-64 chars)"),
-          project_name: str("Project display name for first use of this working directory."),
+          project_name: str(PROJECT_NAME_DESCRIPTION),
         },
         required: ["name"],
         additionalProperties: false,
