@@ -1,3 +1,5 @@
+import { mkdirSync } from "node:fs"
+import path from "node:path"
 import type { Database } from "./db"
 import { createDb, getDbPath } from "./db"
 import type { MemberRegistry, DescendantTracker } from "./state"
@@ -19,7 +21,7 @@ import { loadConfig } from "./config"
 import { TokenBucket } from "./rate-limit"
 import { ActivityBuffer, recordFromToolBefore, recordFromToolAfter } from "./activity"
 import { buildLeadSystemPrompt, buildTeammateSystemPrompt, buildTeamCompactionContext } from "./system-prompt"
-import { startDashboard, dashboardUrl, type DashboardServer } from "./dashboard"
+import { startDashboard, dashboardUrl } from "./dashboard"
 import { EnsembleRpc, emitMemberEvent, emitNoticeEvent } from "./v2-rpc"
 import { isWorktreeInstance } from "./util"
 import { vlog } from "./log"
@@ -95,7 +97,9 @@ export async function setupEnsemble(
   ctx: V2SetupContext,
   options: SetupOptions = {},
 ): Promise<EnsembleHandle> {
-  const db = createDb(options.dbPath ?? getDbPath())
+  const dbPath = options.dbPath ?? getDbPath()
+  if (options.dbPath === undefined) mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 })
+  const db = createDb(dbPath)
   const config = loadConfig(ctx.location.directory)
   // A stale busy status from a previous process would suppress wakes forever.
   // Reset active teams to idle at startup; the next status event corrects it.
@@ -382,13 +386,14 @@ export async function setupEnsemble(
   }
   await registerV2Tools(ctx.tool, deps)
 
-  // Dashboard mirrors V1: main instance only, skipped when port is 0.
-  let dashboard: DashboardServer | null = null
+  // Dashboard mirrors V1: main instance only, skipped when port is 0. It is a
+  // process-global listener, so it is started here but not torn down with this
+  // instance: a location release disposes the plugin without re-running setup,
+  // and closing the port left the dashboard unreachable until a restart.
   const dashboardPort = options.dashboardPort ?? config.dashboardPort
   if (dashboardPort !== 0 && !isWorktreeInstance(ctx.location.directory)) {
-    dashboard = await startDashboard(db, dashboardPort, { activityBuffer, client, host: config.dashboardHost }).catch((err) => {
+    await startDashboard(db, dashboardPort, { activityBuffer, client, host: config.dashboardHost }).catch((err) => {
       vlog(`init:dashboard:failed err=${err instanceof Error ? err.message : String(err)}`)
-      return null
     })
   }
 
@@ -399,7 +404,6 @@ export async function setupEnsemble(
     dispatch,
     dispose: async () => {
       controller.abort()
-      dashboard?.stop()
     },
   }
 }

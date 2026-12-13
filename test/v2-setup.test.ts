@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 import { describe, expect, test } from "bun:test"
 import { setupEnsemble, extractQuestionOutput, type V2SetupContext } from "../src/v2-setup"
 /** Mock V2 setup context: hook registry + programmable event intake. */
@@ -235,6 +238,10 @@ describe("v2-setup (issue #36)", () => {
     }
     expect(teams.teams?.length).toBe(1)
     await handle.dispose()
+    // A location release tears the plugin instance down; the dashboard is
+    // process-global, so it must keep answering.
+    const afterRelease = await fetch("http://localhost:47999/api/health")
+    expect(afterRelease.status).toBe(200)
   })
 
   test("teamContext RPC reports the dashboard URL, or null when disabled", async () => {
@@ -323,4 +330,22 @@ describe("v2-setup (issue #36)", () => {
     const { rm } = await import("node:fs/promises")
     await rm(dbPath, { force: true })
   })
+})
+
+test("V2 initializes the default database in a fresh home and reopens it", async () => {
+  const home = mkdtempSync(path.join(tmpdir(), "ensemble-home-"))
+  const previous = process.env.HOME
+  try {
+    process.env.HOME = home
+    for (let i = 0; i < 2; i++) {
+      const { ctx } = mockSetupCtx()
+      const handle = await setupEnsemble(ctx, { dashboardPort: 0 })
+      await handle.dispose()
+      expect(existsSync(path.join(home, ".config", "opencode", "ensemble.db"))).toBe(true)
+    }
+  } finally {
+    if (previous === undefined) delete process.env.HOME
+    else process.env.HOME = previous
+    rmSync(home, { recursive: true, force: true })
+  }
 })
