@@ -45,6 +45,13 @@ export interface EnsembleConfig {
    * Lower settings avoid invalidating provider prefix caches on every change.
    */
   systemPromptTeamState?: "full" | "state-only" | "off"
+  /**
+   * Opt-in stable prefix (default: false). When true the lead prompt emits the
+   * static workflow guidance before the live team/inbox block, so member,
+   * task and message changes only invalidate the suffix. Ordering only: the
+   * dynamic block and its delivery side effects are unchanged.
+   */
+  systemPromptStablePrefix?: boolean
 }
 
 /** Default configuration values. */
@@ -65,6 +72,7 @@ export const DEFAULT_CONFIG: Required<EnsembleConfig> = {
   modelAssignment: "default",
   promptForModels: false,
   systemPromptTeamState: "full",
+  systemPromptStablePrefix: false,
   taskDepthLimit: 0,
   taskDepthLimitOverflowAction: "lead_resolve",
 }
@@ -97,6 +105,7 @@ function readConfigFile(filePath: string): Partial<EnsembleConfig> {
     if (typeof raw.systemPromptTeamState === "string" && ["full", "state-only", "off"].includes(raw.systemPromptTeamState)) {
       result.systemPromptTeamState = raw.systemPromptTeamState as "full" | "state-only" | "off"
     }
+    if (typeof raw.systemPromptStablePrefix === "boolean") result.systemPromptStablePrefix = raw.systemPromptStablePrefix
     // Accept the issue #42 snake_case spellings as aliases; camelCase wins.
     const depthLimit = typeof raw.taskDepthLimit === "number" ? raw.taskDepthLimit : raw.depth_limit
     if (typeof depthLimit === "number" && Number.isInteger(depthLimit) && depthLimit >= 0) {
