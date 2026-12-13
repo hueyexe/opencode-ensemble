@@ -37,7 +37,7 @@ Spawn teammates only for independent, verifiable work. A good Ensemble team has 
 1. Decide whether parallelism is justified.
 2. Create a team with `team_create`.
 3. Add tasks with `team_tasks_add`; use `depends_on` for sequencing.
-4. Spawn teammates one at a time with `team_spawn`.
+4. Spawn teammates one at a time with `team_spawn`. Commit lead-side edits first; worktree teammates start at the lead's committed `HEAD`.
 5. Use `worktree: false` for read-only `explore` teammates.
 6. Use `plan_approval: true` for risky implementation work.
 7. Wait for teammate messages instead of polling status repeatedly.
