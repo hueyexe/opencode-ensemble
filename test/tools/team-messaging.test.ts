@@ -1,3 +1,4 @@
+import { createV2Client } from "../../src/v2-client"
 import { describe, test, expect, beforeEach } from "bun:test"
 import { setupDeps, insertTeam, insertMember, flushWakes } from "../helpers"
 import { executeTeamMessage } from "../../src/tools/team-message"
@@ -191,6 +192,35 @@ describe("team_broadcast", () => {
     insertMember(deps.db, "t1", "bob", "sess-bob")
     deps.registry.register("t1", "alice", "sess-alice")
     deps.registry.register("t1", "bob", "sess-bob")
+  })
+
+  test("broadcast applies each recipient's stored model without overriding unassigned teammates", async () => {
+    await executeTeamMessage(deps, { to: "bob", model: "test/new#max" }, "lead-sess")
+    await executeTeamBroadcast(deps, { text: "review" }, "lead-sess")
+    const prompts = deps.client.calls.filter(c => c.method === "session.promptAsync")
+      .map(c => c.args[0] as { sessionID: string; model?: unknown })
+    expect(prompts).toHaveLength(2)
+    expect(prompts.find(p => p.sessionID === "sess-bob")?.model)
+      .toEqual({ providerID: "test", modelID: "new", variant: "max" })
+    expect(prompts.find(p => p.sessionID === "sess-alice")?.model).toBeUndefined()
+  })
+
+  test("V2 switches the reassigned recipient before queuing the broadcast", async () => {
+    await executeTeamMessage(deps, { to: "bob", model: "test/new#max" }, "lead-sess")
+    const calls: unknown[] = []
+    const client = createV2Client({
+      session: {
+        switchModel: async (args: unknown) => { calls.push(args) },
+        prompt: async ({ sessionID }: { sessionID: string }) => { calls.push(sessionID) },
+      },
+    } as never)
+    await executeTeamBroadcast({ ...deps, client }, { text: "review" }, "lead-sess")
+    await flushWakes()
+    expect(calls).toContain("sess-alice")
+    expect(calls.filter(call => call !== "sess-alice")).toEqual([
+      { sessionID: "sess-bob", model: { providerID: "test", id: "new", variant: "max" } },
+      "sess-bob",
+    ])
   })
 
   test("broadcasts to all members + lead (excluding sender)", async () => {

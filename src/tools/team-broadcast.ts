@@ -1,7 +1,7 @@
 import type { ToolDeps } from "../types"
 import { requireTeamMember } from "./shared"
 import { broadcastMessage, markDelivered, hasReportedCompletion } from "../messaging"
-import { getSessionSelection } from "../member-model"
+import { getMemberModel, getSessionSelection } from "../member-model"
 import { log } from "../log"
 
 /**
@@ -64,11 +64,15 @@ export async function executeTeamBroadcast(
         continue
       }
     }
+    // A model-only reassignment takes effect on the next turn, including a broadcast.
+    const model = recipient.name === "lead"
+      ? leadSelection.model
+      : getMemberModel(deps.db, teamInfo.teamId, recipient.name)
     deps.client.session.promptAsync({
       sessionID: recipient.sessionId,
       parts: [{ type: "text", text: `[Team broadcast from ${senderName}]: ${args.text}` }],
       ...(recipient.name === "lead" && leadSelection.agent ? { agent: leadSelection.agent } : {}),
-      ...(recipient.name === "lead" && leadSelection.model ? { model: leadSelection.model } : {}),
+      ...(model ? { model } : {}),
     }).then(() => {
       delivered++
       if (delivered === 1) markDelivered(deps.db, msgId)
