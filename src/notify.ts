@@ -66,10 +66,14 @@ export async function notifyWorkingProgress(
 
   try {
     if (busy.length === 0) {
+      // Members can go idle between tasks or while waiting on a dependency.
+      const openTask = db.query(
+        "SELECT 1 FROM team_task WHERE team_id = ? AND status IN ('pending', 'in_progress', 'blocked') LIMIT 1"
+      ).get(teamId)
       await client.tui.showToast({
         title: "Team",
-        message: "All teammates finished",
-        variant: "success",
+        message: openTask ? "Teammates idle, tasks still open" : "All teammates finished",
+        variant: openTask ? "info" : "success",
         duration: 4000,
       })
     } else {

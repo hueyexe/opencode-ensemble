@@ -61,6 +61,34 @@ describe("notifyWorkingProgress", () => {
     insertTeam(deps.db, "t1", "my-team", "lead-sess")
   })
 
+  function addTask(teamId: string, status: string, assignee: string | null) {
+    deps.db.run(
+      "INSERT INTO team_task (id, team_id, content, status, priority, assignee, time_created, time_updated) VALUES (?, ?, 'work', ?, 'high', ?, 1, 1)",
+      [teamId + status, teamId, status, assignee],
+    )
+  }
+
+  for (const status of ["pending", "in_progress", "blocked"]) {
+    test(`idle members do not imply completion when a task is ${status}`, async () => {
+      insertMember(deps.db, "t1", "alice", "sess-a", "ready")
+      addTask("t1", status, status === "pending" ? null : "alice")
+      await notifyWorkingProgress(deps.client, deps.db, "t1")
+      const toast = deps.client.calls.find(c => c.method === "tui.showToast")
+      expect(toast?.args[0]).toMatchObject({ message: "Teammates idle, tasks still open", variant: "info" })
+    })
+  }
+
+  test("closed tasks and open work on a different team allow completion", async () => {
+    insertMember(deps.db, "t1", "alice", "sess-a", "ready")
+    addTask("t1", "completed", "alice")
+    addTask("t1", "cancelled", null)
+    insertTeam(deps.db, "t2", "other", "other-lead")
+    addTask("t2", "pending", null)
+    await notifyWorkingProgress(deps.client, deps.db, "t1")
+    const toast = deps.client.calls.find(c => c.method === "tui.showToast")
+    expect(toast?.args[0]).toMatchObject({ message: "All teammates finished", variant: "success" })
+  })
+
   test("shows toast with working member names when some are busy", async () => {
     insertMember(deps.db, "t1", "alice", "sess-a", "busy")
     insertMember(deps.db, "t1", "bob", "sess-b", "busy")
