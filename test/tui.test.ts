@@ -15,6 +15,7 @@ type TeamContextData = {
   team: string | null
   members: Array<{ name: string; status: string }>
   tasks: { pending: number; done: number }
+  dashboardUrl?: string | null
 }
 type SlotPanel = { sessionID: string }
 type SlotClaim = {
@@ -383,6 +384,7 @@ describe("tui companion (issue #36)", () => {
         member("error", "error-agent"),
       ],
       tasks: { pending: 1, done: 2 },
+      dashboardUrl: "http://localhost:5050/",
     }))
     try {
       const initial = await harness.render(0)
@@ -437,7 +439,7 @@ describe("tui companion (issue #36)", () => {
       ).toEqual([136, 136, 136, 255])
 
       const link = findLink(current.renderer.root)
-      expect(link?.link?.url).toBe("http://localhost:4747/")
+      expect(link?.link?.url).toBe("http://localhost:5050/")
       const taskRow = rows.find((spans) =>
         spans.some((span) => span.text.includes("2/3")),
       )
@@ -481,6 +483,26 @@ describe("tui companion (issue #36)", () => {
     await assertTaskCase({ pending: 0, done: 3 }, "3/3", true)
   })
 
+  test("renders the team name as plain text when the dashboard is disabled", async () => {
+    const harness = createHarness(async () => ({
+      team: "alpha",
+      members: [],
+      tasks: { pending: 0, done: 0 },
+      dashboardUrl: null,
+    }))
+    try {
+      const initial = await harness.render(0)
+      await nextTurn()
+      harness.release(initial)
+      const current = await harness.renderLatest()
+      await current.flush()
+      expect(current.captureCharFrame()).toContain("alpha")
+      expect(findLink(current.renderer.root)).toBeUndefined()
+    } finally {
+      harness.dispose()
+    }
+  })
+
   // `bun test` uses Solid's server entry; CI also runs these in the browser runtime.
   test.skipIf(!browserSolidRuntime)(
     "underlines the team link only while hovered",
@@ -489,6 +511,7 @@ describe("tui companion (issue #36)", () => {
         team: "alpha",
         members: [member("busy", "worker")],
         tasks: { pending: 1, done: 2 },
+        dashboardUrl: "http://localhost:4747/",
       }))
       try {
         const initial = await harness.render(0, "lead-session", 40)

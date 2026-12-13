@@ -19,7 +19,7 @@ import { loadConfig } from "./config"
 import { TokenBucket } from "./rate-limit"
 import { ActivityBuffer, recordFromToolBefore, recordFromToolAfter } from "./activity"
 import { buildLeadSystemPrompt, buildTeammateSystemPrompt, buildTeamCompactionContext } from "./system-prompt"
-import { startDashboard, type DashboardServer } from "./dashboard"
+import { startDashboard, dashboardUrl, type DashboardServer } from "./dashboard"
 import { EnsembleRpc, emitMemberEvent, emitNoticeEvent } from "./v2-rpc"
 import { isWorktreeInstance } from "./util"
 import { vlog } from "./log"
@@ -226,6 +226,7 @@ export async function setupEnsemble(
   // RPC bridge for terminal companions (toasts, navigation). Best-effort:
   // a failed registration must not break tools, hooks, or events.
   let rpc: { events: { emit(name: string, data: unknown): Promise<unknown> } } | null = null
+  const sidebarDashboardUrl = dashboardUrl(options.dashboardPort ?? config.dashboardPort, config.dashboardHost)
   try {
     rpc = await ctx.rpc.register(EnsembleRpc, {
       summary: async (input) => {
@@ -244,7 +245,7 @@ export async function setupEnsemble(
       teamContext: async (input) => {
         const sessionID = (input as { sessionID?: string }).sessionID ?? ""
         const teamInfo = findTeamBySession(db, registry, sessionID)
-        if (!teamInfo) return { team: null, members: [], tasks: { pending: 0, done: 0 } }
+        if (!teamInfo) return { team: null, members: [], tasks: { pending: 0, done: 0 }, dashboardUrl: sidebarDashboardUrl }
         const members = db.query("SELECT name, status FROM team_member WHERE team_id = ?").all(
           teamInfo.teamId,
         ) as Array<{ name: string; status: string }>
@@ -258,7 +259,7 @@ export async function setupEnsemble(
             teamInfo.teamId,
           ) as { c: number }
         ).c
-        return { team: teamInfo.teamName, members, tasks: { pending, done } }
+        return { team: teamInfo.teamName, members, tasks: { pending, done }, dashboardUrl: sidebarDashboardUrl }
       },
     })
   } catch (err) {

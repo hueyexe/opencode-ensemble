@@ -15,13 +15,13 @@ import {
   type LayoutMeasureNode,
 } from "./tui-view"
 
-const DASHBOARD_URL = "http://localhost:4747/"
-
 /** Team context shape from the server bridge. */
 interface TeamContextData {
   team: string | null
   members: Array<{ name: string; status: string }>
   tasks: { pending: number; done: number }
+  /** Null when the dashboard is disabled; absent from older servers. */
+  dashboardUrl?: string | null
 }
 
 interface SidebarSnapshot {
@@ -53,7 +53,7 @@ interface SidebarTheme {
 }
 
 /** Open the Ensemble dashboard in the user's default browser. */
-function openDashboard(): void {
+function openDashboard(url: string): void {
   const command =
     process.platform === "darwin"
       ? "open"
@@ -62,8 +62,8 @@ function openDashboard(): void {
         : "xdg-open"
   const args =
     process.platform === "win32"
-      ? ["/c", "start", "", DASHBOARD_URL]
-      : [DASHBOARD_URL]
+      ? ["/c", "start", "", url]
+      : [url]
   const child = spawn(command, args, { detached: true, stdio: "ignore" })
   child.on("error", (error) =>
     console.error("Unable to open Ensemble dashboard:", error),
@@ -112,6 +112,7 @@ function sameSnapshot(
   if (!previous || !next) return previous === next
   return (
     previous.team === next.team &&
+    previous.dashboardUrl === next.dashboardUrl &&
     previous.tasks.done === next.tasks.done &&
     previous.tasks.pending === next.tasks.pending &&
     previous.members.length === next.members.length &&
@@ -135,6 +136,7 @@ function TeamSidebar(props: {
   let teamLink: TextNodeRenderable | undefined
   const context = () => props.snapshot?.context
   const team = () => context()?.team
+  const link = () => context()?.dashboardUrl ?? null
   const totalTasks = () => {
     const tasks = context()?.tasks
     return (tasks?.done ?? 0) + (tasks?.pending ?? 0)
@@ -193,8 +195,9 @@ function TeamSidebar(props: {
         <text
           fg={props.theme.text.muted}
           onMouseUp={(event: { button: number; isDragging?: boolean }) => {
-            if (team() && isPrimaryLinkActivation(event)) {
-              openDashboard()
+            const url = link()
+            if (team() && url && isPrimaryLinkActivation(event)) {
+              openDashboard(url)
             }
           }}
           onMouseOver={() => setTeamLinkHover(true)}
@@ -204,14 +207,16 @@ function TeamSidebar(props: {
           {props.snapshot?.unavailable
             ? "unavailable"
             : team()
-              ? (
-                  <a
-                    ref={(node) => (teamLink = node)}
-                    href={DASHBOARD_URL}
-                  >
-                    {team()}
-                  </a>
-                )
+              ? (link()
+                  ? (
+                      <a
+                        ref={(node) => (teamLink = node)}
+                        href={link() ?? ""}
+                      >
+                        {team()}
+                      </a>
+                    )
+                  : team())
               : "no active team"}
         </text>
       </box>

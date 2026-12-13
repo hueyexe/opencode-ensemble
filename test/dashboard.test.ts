@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test"
 import type { Database } from "../src/db"
 import { setupDb, insertTeam, insertMember, mockClient } from "./helpers"
-import { startDashboard, parseMessageParts } from "../src/dashboard"
+import { startDashboard, parseMessageParts, dashboardUrl } from "../src/dashboard"
 import { ActivityBuffer } from "../src/activity"
 import type { PluginClient } from "../src/types"
 
@@ -62,6 +62,32 @@ describe("dashboard", () => {
         signal: AbortSignal.timeout(1000),
       })
       expect(response.status).toBe(200)
+    })
+
+    // Only Linux routes all of 127.0.0.0/8 to loopback without extra setup.
+    test.skipIf(process.platform !== "linux")("binds only the configured interface", async () => {
+      server = await startDashboard(db, port, { host: "127.0.0.2" })
+      expect(server).not.toBeNull()
+      const response = await fetch(`http://127.0.0.2:${port}/api/health`)
+      expect(response.status).toBe(200)
+      await expect(fetch(`http://127.0.0.1:${port}/api/health`)).rejects.toThrow()
+    })
+  })
+
+  describe("dashboardUrl", () => {
+    test("returns null when the dashboard is disabled", () => {
+      expect(dashboardUrl(0, "127.0.0.1")).toBeNull()
+    })
+
+    test("uses localhost for loopback and wildcard binds", () => {
+      expect(dashboardUrl(4747, "127.0.0.1")).toBe("http://localhost:4747/")
+      expect(dashboardUrl(5000, "0.0.0.0")).toBe("http://localhost:5000/")
+      expect(dashboardUrl(5000, "::")).toBe("http://localhost:5000/")
+    })
+
+    test("uses the configured host otherwise", () => {
+      expect(dashboardUrl(4747, "192.168.1.5")).toBe("http://192.168.1.5:4747/")
+      expect(dashboardUrl(4747, "::1")).toBe("http://[::1]:4747/")
     })
   })
 

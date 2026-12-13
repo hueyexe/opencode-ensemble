@@ -52,6 +52,7 @@ export const EnsembleRpc = Rpc.define({
             required: ["pending", "done"],
             additionalProperties: false,
           },
+          dashboardUrl: { type: ["string", "null"] },
         },
         required: ["team", "members", "tasks"],
         additionalProperties: false,

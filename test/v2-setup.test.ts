@@ -237,6 +237,33 @@ describe("v2-setup (issue #36)", () => {
     await handle.dispose()
   })
 
+  test("teamContext RPC reports the dashboard URL, or null when disabled", async () => {
+    const register = (port: number) => {
+      const { ctx } = mockSetupCtx()
+      const captured: { teamContext?: (input: { sessionID: string }) => Promise<{ dashboardUrl: string | null }> } = {}
+      Object.assign(ctx, {
+        rpc: {
+          register: async (_def: unknown, handlers: typeof captured) => {
+            captured.teamContext = handlers.teamContext
+            return { events: { emit: async () => undefined } }
+          },
+        },
+      })
+      return { ctx, captured, port }
+    }
+    const disabled = register(0)
+    const off = await setupEnsemble(disabled.ctx, { dbPath: ":memory:", dashboardPort: 0 })
+    seedLeadAndMember(off)
+    expect((await disabled.captured.teamContext?.({ sessionID: "ses_lead" }))?.dashboardUrl).toBeNull()
+    await off.dispose()
+
+    const enabled = register(47998)
+    const on = await setupEnsemble(enabled.ctx, { dbPath: ":memory:", dashboardPort: 47998 })
+    seedLeadAndMember(on)
+    expect((await enabled.captured.teamContext?.({ sessionID: "ses_lead" }))?.dashboardUrl).toBe("http://localhost:47998/")
+    await on.dispose()
+  })
+
   test("extractQuestionOutput reads string and part-array results", () => {
     expect(extractQuestionOutput({ content: "Approve purge abc123" })).toBe("Approve purge abc123")
     expect(
