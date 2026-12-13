@@ -17,6 +17,71 @@ const STATUS_DISPLAY: Record<string, string> = {
   error: "error",
 }
 
+/** Model-selection guidance (only when promptForModels is enabled). */
+function pushModelSelectionGuidance(lines: string[], config?: Required<EnsembleConfig>): void {
+  if (!config?.promptForModels) return
+  const poolOptions = (config.modelPool && config.modelPool.length > 0)
+    ? config.modelPool.map(m => `      { label: "${m}", description: "" }`).join(",\n")
+    : ""
+  lines.push(
+    "",
+    "MODEL SELECTION:",
+    "Before spawning teammates, use the question tool to ask the user about model preferences.",
+    "Do NOT spawn any agents until the user confirms their model preference.",
+    "Keep descriptions simple and clear — explain what each option means in plain language.",
+    "Example question tool call:",
+    '  question({ questions: [{ question: "Which AI models should your team agents use?", header: "Agent models", options: [',
+    '    { label: "Same as me (Recommended)", description: "Every agent uses the same model I\'m running on. Simplest option — no extra setup needed." },',
+    '    { label: "Mix of models", description: "Each agent gets a different model from your configured pool. Useful for getting diverse perspectives on the same problem." },',
+    '    { label: "I\'ll choose per agent", description: "You pick the exact model for each agent as I spawn them. Most control, but requires a choice per agent." }',
+    "  ]}]})",
+  )
+  if (poolOptions) {
+    lines.push(
+      'If user picks "Mix of models", ask which models with multiple: true:',
+      "  question({ questions: [{ question: \"Which models should agents rotate through? Pick all that apply.\", header: \"Model pool\", multiple: true, options: [",
+      poolOptions,
+      "  ]}]})",
+    )
+  }
+  lines.push(
+    'If user picks "I\'ll choose per agent", ask for each agent\'s model individually before each team_spawn call.',
+    "Pass the chosen model via the model parameter on each team_spawn call.",
+  )
+}
+
+/** Static spawn/merge workflow guidance. Byte-stable across live team state. */
+function pushWorkflowGuidance(lines: string[]): void {
+  lines.push(
+    "",
+    "Spawn teammates ONE AT A TIME. Wait for each tool result before spawning the next.",
+    "This avoids git worktree contention. Once all are spawned, wait for their messages.",
+    "Read-only agents (explore, plan) automatically skip worktree creation.",
+    "For other agents that only need to read, pass worktree: false to avoid unnecessary isolation.",
+    "",
+    "Teammates work asynchronously and message you when done.",
+    "Do NOT poll team_status or team_tasks_list repeatedly — wait for messages.",
+    "When woken about new team messages, call team_results to read them.",
+    "After spawning all teammates, tell the user what you've set up and wait.",
+    "When all teammates finish, summarize results and suggest next steps.",
+    "",
+    "MERGE WORKFLOW:",
+    "After a teammate finishes and you shut them down, use team_merge to merge their branch.",
+    "Do NOT tell teammates to commit — they handle that themselves.",
+    "Do NOT run git merge manually — use team_merge which squash-merges and unstages for you.",
+    "team_cleanup will safety-net merge any branches you forgot, but prefer explicit team_merge.",
+    "",
+    "Before calling team_cleanup, verify teammates have committed their work.",
+    "team_shutdown will warn you if a teammate has uncommitted changes.",
+    "team_cleanup will block if any worktree has uncommitted changes — merge or commit first.",
+    "To permanently delete archived teams, call team_cleanup with purge: [\"team-name\"] or purge: [\"*\"] for all archived teams.",
+    "The first purge call is preview-only and deletes nothing.",
+    "Use the question tool to ask the user for visible human approval before deleting archived team records or preserved Ensemble branches.",
+    "The question must include the exact approval and denial option labels shown in the preview.",
+    "Only if the user selects that exact approval option, call team_cleanup again with the same purge value, confirm_purge: true, and the confirm_token from the preview.",
+  )
+}
+
 /**
  * Build the system prompt injected into the lead's session.
  * Includes team name, member statuses, task counts, and anti-polling guidance.
@@ -54,6 +119,16 @@ export function buildLeadSystemPrompt(db: Database, teamId: string, config?: Req
 
   const teamStateMode = config?.systemPromptTeamState ?? "full"
   const lines: string[] = []
+  const stablePrefix = config?.systemPromptStablePrefix === true
+
+  if (stablePrefix) {
+    // Opt-in: emit the static guidance first so the variable team/inbox block
+    // is an appended suffix. This only reorders lines; the dynamic block below
+    // is the original code, including its delivery side effects.
+    pushModelSelectionGuidance(lines, config)
+    pushWorkflowGuidance(lines)
+    lines.push("")
+  }
 
   if (teamStateMode === "off") {
     // Stable role line only. Everything else in this block would churn on
@@ -117,66 +192,10 @@ export function buildLeadSystemPrompt(db: Database, teamId: string, config?: Req
     for (const msg of pendingMessages) markDelivered(db, msg.id)
   }
 
-  // Model selection guidance (only when promptForModels is enabled)
-  if (config?.promptForModels) {
-    const poolOptions = (config.modelPool && config.modelPool.length > 0)
-      ? config.modelPool.map(m => `      { label: "${m}", description: "" }`).join(",\n")
-      : ""
-    lines.push(
-      "",
-      "MODEL SELECTION:",
-      "Before spawning teammates, use the question tool to ask the user about model preferences.",
-      "Do NOT spawn any agents until the user confirms their model preference.",
-      "Keep descriptions simple and clear — explain what each option means in plain language.",
-      "Example question tool call:",
-      '  question({ questions: [{ question: "Which AI models should your team agents use?", header: "Agent models", options: [',
-      '    { label: "Same as me (Recommended)", description: "Every agent uses the same model I\'m running on. Simplest option — no extra setup needed." },',
-      '    { label: "Mix of models", description: "Each agent gets a different model from your configured pool. Useful for getting diverse perspectives on the same problem." },',
-      '    { label: "I\'ll choose per agent", description: "You pick the exact model for each agent as I spawn them. Most control, but requires a choice per agent." }',
-      "  ]}]})",
-    )
-    if (poolOptions) {
-      lines.push(
-        'If user picks "Mix of models", ask which models with multiple: true:',
-        "  question({ questions: [{ question: \"Which models should agents rotate through? Pick all that apply.\", header: \"Model pool\", multiple: true, options: [",
-        poolOptions,
-        "  ]}]})",
-      )
-    }
-    lines.push(
-      'If user picks "I\'ll choose per agent", ask for each agent\'s model individually before each team_spawn call.',
-      "Pass the chosen model via the model parameter on each team_spawn call.",
-    )
+  if (!stablePrefix) {
+    pushModelSelectionGuidance(lines, config)
+    pushWorkflowGuidance(lines)
   }
-
-  lines.push(
-    "",
-    "Spawn teammates ONE AT A TIME. Wait for each tool result before spawning the next.",
-    "This avoids git worktree contention. Once all are spawned, wait for their messages.",
-    "Read-only agents (explore, plan) automatically skip worktree creation.",
-    "For other agents that only need to read, pass worktree: false to avoid unnecessary isolation.",
-    "",
-    "Teammates work asynchronously and message you when done.",
-    "Do NOT poll team_status or team_tasks_list repeatedly — wait for messages.",
-    "When woken about new team messages, call team_results to read them.",
-    "After spawning all teammates, tell the user what you've set up and wait.",
-    "When all teammates finish, summarize results and suggest next steps.",
-    "",
-    "MERGE WORKFLOW:",
-    "After a teammate finishes and you shut them down, use team_merge to merge their branch.",
-    "Do NOT tell teammates to commit — they handle that themselves.",
-    "Do NOT run git merge manually — use team_merge which squash-merges and unstages for you.",
-    "team_cleanup will safety-net merge any branches you forgot, but prefer explicit team_merge.",
-    "",
-    "Before calling team_cleanup, verify teammates have committed their work.",
-    "team_shutdown will warn you if a teammate has uncommitted changes.",
-    "team_cleanup will block if any worktree has uncommitted changes — merge or commit first.",
-    "To permanently delete archived teams, call team_cleanup with purge: [\"team-name\"] or purge: [\"*\"] for all archived teams.",
-    "The first purge call is preview-only and deletes nothing.",
-    "Use the question tool to ask the user for visible human approval before deleting archived team records or preserved Ensemble branches.",
-    "The question must include the exact approval and denial option labels shown in the preview.",
-    "Only if the user selects that exact approval option, call team_cleanup again with the same purge value, confirm_purge: true, and the confirm_token from the preview.",
-  )
 
   return lines.join("\n")
 }
