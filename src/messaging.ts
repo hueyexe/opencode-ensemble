@@ -134,3 +134,13 @@ export function hasReportedCompletion(db: Database, teamId: string, memberName: 
   ).get(teamId, memberName) as { reported_to_lead: number } | null
   return row?.reported_to_lead === 1
 }
+
+/** A keyed prompt may already have reached its recipient. As in startup
+ * recovery, leave uncertain keyed rows readable without prompting again.
+ */
+export function countStalePeerMessages(db: Database, teamId: string, recipient: string, before: number): number {
+  const row = db.query(
+    "SELECT COUNT(*) as c FROM team_message WHERE team_id = ? AND to_name = ? AND read = 0 AND delivered = 0 AND request_id IS NULL AND time_created < ?"
+  ).get(teamId, recipient, before) as { c: number }
+  return row.c
+}

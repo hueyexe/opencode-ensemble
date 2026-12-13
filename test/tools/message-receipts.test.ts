@@ -1,3 +1,4 @@
+import { countStalePeerMessages, sendMessage } from "../../src/messaging"
 import { expect, test } from "bun:test"
 import { flushWakes, insertMember, insertTeam, setupDeps } from "../helpers"
 import { executeTeamMessage } from "../../src/tools/team-message"
@@ -82,4 +83,21 @@ test("an unkeyed send reports queueing and preserves legacy recovery", async () 
   await flushWakes()
   expect((await recoverUndeliveredMessages(deps.db, deps.client, deps.registry)).scheduled).toBe(1)
   await flushWakes()
+})
+
+test("an uncertain keyed prompt never triggers a V1 idle wake, but stale ordinary mail still does", async () => {
+  const { deps, send } = team()
+  deps.client.session.promptAsync = () => new Promise(() => {})
+  await send("check patch")
+  const { db } = deps
+  const count = () => countStalePeerMessages(db, "t", "bob", Date.now() - 5000)
+  db.run("UPDATE team_message SET time_created = 1")
+  expect(count()).toBe(0)
+  sendMessage(db, { teamId: "t", from: "alice", to: "bob", content: "ordinary" })
+  expect(count()).toBe(0)
+  db.run("UPDATE team_message SET time_created = 1")
+  expect(count()).toBe(1)
+  expect(countStalePeerMessages(db, "t", "alice", Date.now())).toBe(0)
+  await executeTeamResults(deps, {}, "bob")
+  expect(count()).toBe(0)
 })

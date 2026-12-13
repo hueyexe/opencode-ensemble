@@ -135,12 +135,7 @@ export async function registerV2Tools(domain: V2ToolDomain, deps: ToolDeps): Pro
         required: ["to"],
         additionalProperties: false,
       },
-      execute: run(executeTeamMessage, (sessionID, args) => {
-        if (args.request_id && args.text === undefined) return
-        const to = args.to ?? ""
-        deps.progressTracker.recordMessage(sessionID)
-        if (to !== "lead") deps.progressTracker.recordPeerMessage(sessionID)
-      }),
+      execute: run(executeTeamMessage),
     })
 
     editor.add({

@@ -28,6 +28,13 @@ export async function executeTeamMessage(
 
   const senderName = teamInfo.role === "lead" ? "lead" : (teamInfo.memberName ?? "unknown")
 
+  // Both hosts count the persisted message once. Status lookups and
+  // idempotent retries return below without touching the watchdog.
+  function recordActivity() {
+    deps.progressTracker.recordMessage(sessionId)
+    if (args.to !== "lead") deps.progressTracker.recordPeerMessage(sessionId)
+  }
+
   const requestId = args.request_id
   let queuedId: string | undefined
   if (requestId !== undefined) {
@@ -61,6 +68,7 @@ export async function executeTeamMessage(
     // If there's no accompanying message, we're done — the new model applies
     // on the teammate's next natural delivery.
     if (!args.text) {
+      recordActivity()
       return `Updated ${args.to}'s model to ${args.model}. It applies on their next turn.`
     }
   }
@@ -84,6 +92,7 @@ export async function executeTeamMessage(
       to: args.to,
       content: text,
     })
+    recordActivity()
     log(`team_message:queued from=${senderName} to=${args.to} (recipient not yet spawned)`)
     return `Message queued for ${args.to} — they haven't been spawned yet. Stored as ${id} for team_results.`
   }
@@ -126,6 +135,7 @@ export async function executeTeamMessage(
     content: messageText,
   })
 
+  recordActivity()
   const isToLead = args.to === "lead"
 
   // Lead-bound messages: store in DB, then wake the lead with a minimal promptAsync.
