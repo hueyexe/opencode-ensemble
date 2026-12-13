@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, test } from "bun:test"
@@ -277,6 +277,49 @@ describe("v2-setup (issue #36)", () => {
       extractQuestionOutput({ content: [{ type: "text", text: "yes" }, { type: "other" }] }),
     ).toBe("yes")
     expect(extractQuestionOutput(undefined)).toBe("")
+  })
+
+  test("disabling startup nudges preserves rehydration and new idle reminders", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "ensemble-startup-"))
+    const options = { dbPath: path.join(directory, "ensemble.db"), dashboardPort: 0 }
+    const { ctx } = mockSetupCtx()
+    ctx.location.directory = directory
+    const prompts: unknown[] = []
+    const session = ctx.session as unknown as { prompt: (input: unknown) => Promise<unknown> }
+    session.prompt = async (input) => {
+      prompts.push(input)
+      return { id: "msg_1" }
+    }
+
+    try {
+      mkdirSync(path.join(directory, ".opencode"))
+      writeFileSync(path.join(directory, ".opencode", "ensemble.json"), JSON.stringify({ nudgeIdleMembersOnStartup: false }))
+      const first = await setupEnsemble(ctx, options)
+      try {
+        seedLeadAndMember(first)
+        first.db.run("UPDATE team_member SET status = 'ready', execution_status = 'idle'")
+      } finally {
+        await first.dispose()
+      }
+
+      const restarted = await setupEnsemble(ctx, options)
+      try {
+        expect(restarted.registry.getBySession("ses_alice")?.memberName).toBe("alice")
+        expect(prompts).toHaveLength(0)
+        expect(restarted.db.query("SELECT last_nudged_at FROM team_member").get()).toEqual({ last_nudged_at: null })
+
+        // Only a new transition to idle should trigger a reminder.
+        for (const status of ["busy", "idle"]) {
+          await restarted.dispatch({ type: "session.status", data: { sessionID: "ses_alice", status } })
+        }
+        expect(prompts).toHaveLength(1)
+        expect(JSON.stringify(prompts[0])).toContain("ses_alice")
+      } finally {
+        await restarted.dispose()
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   test("setup rehydrates registry and nudges already-idle silent members", async () => {

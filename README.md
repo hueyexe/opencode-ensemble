@@ -407,6 +407,7 @@ Configure via JSON files, environment variables, or both. Project config overrid
   "promptForModels": false,
   "systemPromptTeamState": "full",
   "systemPromptStablePrefix": false,
+  "nudgeIdleMembersOnStartup": true,
   "taskDepthLimit": 0,
   "taskDepthLimitOverflowAction": "lead_resolve"
 }
@@ -432,6 +433,7 @@ All fields are optional. Missing fields use defaults.
 | `modelAssignment` | `"default"` | How to assign models: `"default"`, `"rotate"`, or `"random"`. |
 | `promptForModels` | `false` | Lead asks user about model preferences before spawning. |
 | `systemPromptTeamState` | `"full"` | Live team state in the system prompt: `"full"` (statuses, tasks, message payloads), `"state-only"` (no message payloads; use `team_results`), or `"off"` (stable role/workflow guidance only). Lower settings avoid provider prefix-cache invalidation on every state change. |
+| `nudgeIdleMembersOnStartup` | `true` | On V2 startup, remind idle teammates to report their results. Set this to `false` to restore teams quietly. Teammates that become idle later still receive reminders. |
 | `systemPromptStablePrefix` | `false` | Opt-in ordering: emit the static workflow guidance before the live team/inbox block, so member, task or message changes only invalidate the suffix. Ordering only - delivery, wake behavior and every inbox indication are unchanged. |
 | `taskDepthLimit` | `0` (unlimited) | Maximum active task dependency depth, counting unresolved roots as depth 1. Completed/cancelled prerequisites are treated as resolved and do not accumulate into a lifetime chain. `team_tasks_add` rejects a batch that would exceed it, before writing anything. The issue #42 `depth_limit` alias is accepted. |
 | `taskDepthLimitOverflowAction` | `"lead_resolve"` | `"lead_resolve"` tells the lead to split the work; `"user_resolve"` tells the lead to ask the user first. Both reject the over-limit batch. The issue #42 `depth_limit_overflow_action` alias is accepted. |

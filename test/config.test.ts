@@ -33,6 +33,7 @@ describe("config", () => {
     expect(DEFAULT_CONFIG.stallThresholdMs).toBe(300_000)
     expect(DEFAULT_CONFIG.stallMinSteps).toBe(5)
     expect(DEFAULT_CONFIG.stallTokenThreshold).toBe(200)
+    expect(DEFAULT_CONFIG.nudgeIdleMembersOnStartup).toBe(true)
     expect(DEFAULT_CONFIG.timeoutMs).toBe(1_800_000)
     expect(DEFAULT_CONFIG.rateLimitCapacity).toBe(10)
   })
