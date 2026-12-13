@@ -14,7 +14,7 @@ export interface WakeLeadOptions {
 /** Per-database coalescing state, so separate plugin instances/DBs don't share it. */
 interface WakeState {
   /** Teams with a wake currently being resolved/sent. */
-  inFlight: Set<string>
+  inFlight: Map<string, { recheckAt?: number }>
   /** Trailing retries scheduled after a cooldown skip. */
   timers: Map<string, ReturnType<typeof setTimeout>>
 }
@@ -25,7 +25,7 @@ const WAKE_COOLDOWN_MS = 5000
 function stateFor(db: Database): WakeState {
   let state = states.get(db)
   if (!state) {
-    state = { inFlight: new Set(), timers: new Map() }
+    state = { inFlight: new Map(), timers: new Map() }
     states.set(db, state)
   }
   return state
@@ -33,6 +33,7 @@ function stateFor(db: Database): WakeState {
 
 interface PendingLeadWake {
   leadSessionID: string
+  newestRowId: number
   count: number
   senders: string[]
   lastWakeAt: number
@@ -51,15 +52,16 @@ function pendingLeadWake(db: Database, teamId: string): PendingLeadWake | undefi
   if (!team?.lead_session_id) return undefined
 
   const row = db.query(
-    `SELECT COUNT(*) as c, GROUP_CONCAT(DISTINCT from_name) as senders
+    `SELECT MAX(rowid) AS newest, COUNT(*) as c, GROUP_CONCAT(DISTINCT from_name) as senders
      FROM team_message
      WHERE team_id = ? AND to_name = 'lead' AND read = 0 AND delivered = 0
        AND wake_suppressed = 0`,
-  ).get(teamId) as { c: number; senders: string | null }
+  ).get(teamId) as { newest: number; c: number; senders: string | null }
   if (row.c === 0) return undefined
 
   return {
     leadSessionID: team.lead_session_id,
+    newestRowId: row.newest,
     count: row.c,
     senders: row.senders ? row.senders.split(",").filter(Boolean) : [],
     lastWakeAt: team.last_wake_at,
@@ -112,11 +114,17 @@ export async function wakeLeadIfPending(
   options: WakeLeadOptions = {},
 ): Promise<boolean> {
   const state = stateFor(db)
-  if (state.inFlight.has(teamId)) return false
-
   const before = pendingLeadWake(db, teamId)
   if (!before) {
     log(`wake:skip team=${teamId} reason=no-unseen`)
+    return false
+  }
+
+  const active = state.inFlight.get(teamId)
+  if (active) {
+    // Remember which claim was visible when this request arrived. A
+    // subsequent winner can already account for this message.
+    active.recheckAt = before.lastWakeAt
     return false
   }
 
@@ -129,7 +137,8 @@ export async function wakeLeadIfPending(
     return false
   }
 
-  state.inFlight.add(teamId)
+  const lookup: { recheckAt?: number } = {}
+  state.inFlight.set(teamId, lookup)
   try {
     // A busy lead is left alone: queueing a wake behind its current turn can
     // produce an empty wake if the lead drains the inbox before the queued
@@ -153,12 +162,38 @@ export async function wakeLeadIfPending(
     // Re-check after the async lookups: the team may have been archived or
     // purged, or the lead may have drained the inbox in the meantime.
     const after = pendingLeadWake(db, teamId)
-    if (!after) {
-      log(`wake:skip team=${teamId} reason=drained`)
+    if (!after || states.get(db) !== state || after.leadSessionID !== before.leadSessionID) {
+      log(`wake:skip team=${teamId} reason=drained-or-changed`)
       return false
     }
     if (!options.force && leadIsBusy(after.leadStatus)) {
       log(`wake:skip team=${teamId} reason=lead-busy status=${after.leadStatus}`)
+      return false
+    }
+
+    // The in-flight set is local to one connection. Another worktree can
+    // win the cooldown while we await selection, or between our last read
+    // and this write. Claim and check eligibility in one SQLite statement.
+    const claimedAt = Date.now()
+    const claim = db.run(
+      `UPDATE team SET last_wake_at = ?
+       WHERE id = ? AND status = 'active' AND lead_session_id = ?
+         AND (? = 1 OR (last_wake_at = ? AND lead_status NOT IN ('busy', 'retry')))
+         AND EXISTS (
+           SELECT 1 FROM team_message
+           WHERE team_id = team.id AND to_name = 'lead' AND read = 0 AND delivered = 0
+             AND wake_suppressed = 0
+         )`,
+      [claimedAt, teamId, after.leadSessionID, options.force ? 1 : 0, before.lastWakeAt],
+    )
+    if (claim.changes === 0) {
+      // A competing wake covers the original batch. A later message can
+      // have its own wake coalesced into this lookup by this connection.
+      // Recheck only new work, even if the original batch was drained.
+      if (!options.force && lookup.recheckAt === after.lastWakeAt &&
+          after.lastWakeAt !== before.lastWakeAt && after.newestRowId > before.newestRowId) {
+        scheduleCooldownRetry(client, db, teamId, options, cooldownMs - (Date.now() - after.lastWakeAt))
+      }
       return false
     }
 
@@ -167,8 +202,6 @@ export async function wakeLeadIfPending(
       clearTimeout(pendingTimer)
       state.timers.delete(teamId)
     }
-    // Persisted, not in-memory: worktree teammate instances share this DB.
-    db.run("UPDATE team SET last_wake_at = ? WHERE id = ? AND status = 'active'", [Date.now(), teamId])
     const senderText = after.senders.length > 0 ? ` from ${after.senders.join(", ")}` : ""
     client.session.promptAsync({
       sessionID: after.leadSessionID,
