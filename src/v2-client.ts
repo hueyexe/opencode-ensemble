@@ -293,7 +293,7 @@ export function createV2Client(ctx: V2Context, deps: V2ClientDeps = {}): PluginC
           await ctx.session.switchAgent({ sessionID: options.sessionID, agent: options.agent })
         }
         // V2 binds model at create/admission; the shared create signature has
-        // no model slot, so apply it here (spawn is the only model passer).
+        // no model slot, so apply the selection before prompting.
         // Caught live: without this, teammates inherit the server default.
         if (options.model) {
           await ctx.session.switchModel({
