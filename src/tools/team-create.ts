@@ -3,6 +3,9 @@ import { generateId, generateProjectName, validateProjectName, validateTeamName 
 import { findTeamBySession } from "../types"
 import { isSessionAlive } from "../recovery"
 
+export const PROJECT_NAME_DESCRIPTION =
+  "Optional project slug (1-64 lowercase letters or digits with internal hyphens, e.g. my-project). Omit to generate one."
+
 /**
  * Execute the team_create tool. Creates a new team with the caller as lead.
  */

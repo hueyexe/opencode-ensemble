@@ -272,7 +272,7 @@ No build step needed for local testing — but run `bun run typecheck && bun tes
 
 | Tool | What it does |
 |------|-------------|
-| `team_create` | Create a team. Caller becomes the lead. Accepts optional `project_name` to label the project. |
+| `team_create` | Create a team. Caller becomes the lead. Optional `project_name` accepts 1–64 lowercase ASCII letters or digits with internal hyphens (e.g. `my-project`). Omit it to generate a name. |
 | `team_spawn` | Start a new teammate with a task. Supports `plan_approval` mode. |
 | `team_shutdown` | Ask a teammate to stop. Preserves their branch before aborting. Supports `force` flag. |
 | `team_merge` | Merge a shutdown teammate's branch into working directory (unstaged). Blocks if you have local changes to overlapping files. |

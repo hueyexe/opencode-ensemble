@@ -90,6 +90,20 @@ describe("v2-tools (issue #36, DRY: same execute fns as V1)", () => {
     }
   })
 
+  test("team_create describes the project slug rules before the first call", async () => {
+    const { defs, domain } = mockToolDomain()
+    await registerV2Tools(domain, mockDeps())
+    const create = defs.find((d) => d.name === "team_create")!
+    expect(create.input).toMatchObject({
+      properties: {
+        project_name: { description: expect.stringMatching(/1-64.*lowercase.*hyphens.*my-project/) },
+      },
+    })
+    const createTeam = (project_name: string) => run(defs, "team_create", { name: "alpha", project_name }, "ses_lead")
+    await expect(createTeam("My Project")).rejects.toThrow("Project name must be lowercase")
+    expect((await createTeam("my-project")).content).toContain("alpha")
+  })
+
   test("create → tasks_add (no priority) → list defaults priority to medium", async () => {
     const { defs, domain } = mockToolDomain()
     const deps = mockDeps()
