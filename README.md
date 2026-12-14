@@ -214,7 +214,7 @@ This installs globally and writes the config entry for you. To update later: `op
 
 OpenCode auto-installs npm plugins at startup. To update, change the version spec in your config (or keep `@latest`) and restart OpenCode.
 
-**If updates do not appear:** OpenCode has a [known bug](https://github.com/anomalyco/opencode/issues/6774) where unpinned plugins (e.g., `"@hueyexe/opencode-ensemble"`) get cached on first install and never auto-update, even after restarting. If you hit it, pin an exact version tag (for example, `@0.22.0`) and bump it when you upgrade, or clear the cache manually:
+**If updates do not appear:** OpenCode has a [known bug](https://github.com/anomalyco/opencode/issues/6774) where unpinned plugins (e.g., `"@hueyexe/opencode-ensemble"`) get cached on first install and never auto-update, even after restarting. If you hit it, pin an exact version tag (for example, `@0.23.0`) and bump it when you upgrade, or clear the cache manually:
 
 ```bash
 rm -rf ~/.cache/opencode/packages/@hueyexe
