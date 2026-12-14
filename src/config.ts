@@ -52,6 +52,8 @@ export interface EnsembleConfig {
    * dynamic block and its delivery side effects are unchanged.
    */
   systemPromptStablePrefix?: boolean
+  /** Nudge already-idle silent members on V2 startup (default: true) */
+  nudgeIdleMembersOnStartup?: boolean
 }
 
 /** Default configuration values. */
@@ -73,6 +75,7 @@ export const DEFAULT_CONFIG: Required<EnsembleConfig> = {
   promptForModels: false,
   systemPromptTeamState: "full",
   systemPromptStablePrefix: false,
+  nudgeIdleMembersOnStartup: true,
   taskDepthLimit: 0,
   taskDepthLimitOverflowAction: "lead_resolve",
 }
@@ -106,6 +109,7 @@ function readConfigFile(filePath: string): Partial<EnsembleConfig> {
       result.systemPromptTeamState = raw.systemPromptTeamState as "full" | "state-only" | "off"
     }
     if (typeof raw.systemPromptStablePrefix === "boolean") result.systemPromptStablePrefix = raw.systemPromptStablePrefix
+    if (typeof raw.nudgeIdleMembersOnStartup === "boolean") result.nudgeIdleMembersOnStartup = raw.nudgeIdleMembersOnStartup
     // Accept the issue #42 snake_case spellings as aliases; camelCase wins.
     const depthLimit = typeof raw.taskDepthLimit === "number" ? raw.taskDepthLimit : raw.depth_limit
     if (typeof depthLimit === "number" && Number.isInteger(depthLimit) && depthLimit >= 0) {
