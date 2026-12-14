@@ -236,7 +236,7 @@ describe("integration: message delivery pipeline end-to-end", () => {
 
     // Step 1: Teammate sends message to lead
     const msgResult = await executeTeamMessage(deps, { to: "lead", text: "Found 3 issues in the auth module" }, workerSession)
-    expect(msgResult).toContain("Message sent to lead")
+    expect(msgResult).toContain("Message queued for lead")
     await flushWakes()
 
     // Step 2: Message stored in DB with delivered=0

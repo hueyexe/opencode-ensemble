@@ -290,6 +290,18 @@ Archived-team purge is intentionally two-step. First call `team_cleanup` with `p
 | `team_broadcast` | Message everyone on the team. |
 | `team_results` | Retrieve full message content (messages to lead are truncated on delivery). |
 
+For plain direct messages, supply an optional `request_id` (1–128 letters,
+digits, dots, colons, underscores or hyphens). Repeating the same text and
+key for the same team, sender and recipient returns the stored status without
+prompting again. Changed text conflicts. Omit `text` to check status.
+
+A queued message is stored. A failed prompt can mean the response was lost.
+Keyed messages stay available through `team_results` and skip automatic
+restart redelivery. For a teammate who has yet to join, retrieve the stored
+message with `team_results` after joining. Unkeyed messages retain normal recovery. Client acceptance
+and inbox reads do not prove the recipient completed the work. Ask for an
+explicit reply when that matters.
+
 **Task board** (everyone)
 
 | Tool | What it does |

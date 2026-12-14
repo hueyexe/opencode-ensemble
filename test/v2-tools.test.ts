@@ -157,3 +157,17 @@ describe("v2-tools (issue #36, DRY: same execute fns as V1)", () => {
     expect(String(error)).toContain('Invalid priority "urgent"')
   })
 })
+
+test("a keyed send followed by retries and a lookup counts as one peer message", async () => {
+  const { defs, domain } = mockToolDomain()
+  const deps = mockDeps()
+  await registerV2Tools(domain, deps)
+  await run(defs, "team_create", { name: "alpha" }, "ses_lead")
+  const send = (text?: string) => run(defs, "team_message", { to: "bob", request_id: "once", text }, "ses_lead")
+  for (let i = 0; i < 5; i++) await send("review")
+  await send()
+  expect(deps.progressTracker.isChatty("ses_lead", 1, 300_000)).toBe(true)
+  expect(deps.progressTracker.isChatty("ses_lead", 2, 300_000)).toBe(false)
+  await run(defs, "team_message", { to: "bob", text: "another" }, "ses_lead")
+  expect(deps.progressTracker.isChatty("ses_lead", 2, 300_000)).toBe(true)
+})

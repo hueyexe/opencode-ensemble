@@ -64,7 +64,7 @@ describe("team_message", () => {
   test("message to lead over 500 chars is stored in DB (wake-up sent, content via system prompt)", async () => {
     const longText = "a".repeat(600)
     const result = await executeTeamMessage(deps, { to: "lead", text: longText }, "sess-alice")
-    expect(result).toContain("Message sent to lead")
+    expect(result).toContain("Message queued for lead")
 
     // promptAsync called once (wake-up only, not full content)
     await flushWakes()
@@ -79,7 +79,7 @@ describe("team_message", () => {
   test("message to lead under 500 chars is stored in DB (wake-up sent, content via system prompt)", async () => {
     const shortText = "b".repeat(400)
     const result = await executeTeamMessage(deps, { to: "lead", text: shortText }, "sess-alice")
-    expect(result).toContain("Message sent to lead")
+    expect(result).toContain("Message queued for lead")
 
     await flushWakes()
     const promptCalls = deps.client.calls.filter(c => c.method === "session.promptAsync")
@@ -334,7 +334,7 @@ describe("team_message — lead-bound messages wake the lead", () => {
 
   test("fires promptAsync wake-up on lead session for lead-bound messages", async () => {
     const result = await executeTeamMessage(deps, { to: "lead", text: "done" }, "sess-alice")
-    expect(result).toContain("Message sent to lead")
+    expect(result).toContain("Message queued for lead")
 
     // promptAsync should be called once (wake-up)
     await flushWakes()
@@ -352,7 +352,7 @@ describe("team_message — lead-bound messages wake the lead", () => {
     deps.db.run("UPDATE team_member SET status = 'shutdown_requested' WHERE team_id = 't1' AND name = 'alice'")
 
     const result = await executeTeamMessage(deps, { to: "lead", text: "shutting down" }, "sess-alice")
-    expect(result).toContain("Message sent to lead")
+    expect(result).toContain("Message queued for lead")
     await flushWakes()
 
     // Persisted for the normal system-prompt path, but no wake that could land
@@ -368,7 +368,7 @@ describe("team_message — lead-bound messages wake the lead", () => {
     deps.db.run("UPDATE team_member SET reported_to_lead = 1 WHERE team_id = 't1' AND name = 'alice'")
 
     const result = await executeTeamMessage(deps, { to: "lead", text: "ack" }, "sess-alice")
-    expect(result).toContain("Message sent to lead")
+    expect(result).toContain("Message queued for lead")
     await flushWakes()
 
     const promptCalls = deps.client.calls.filter(c => c.method === "session.promptAsync")
@@ -390,7 +390,7 @@ describe("team_message — lead-bound messages wake the lead", () => {
     deps.client.session.promptAsync = () => new Promise(() => { /* never resolves */ })
 
     const result = await executeTeamMessage(deps, { to: "lead", text: "done" }, "sess-alice")
-    expect(result).toContain("Message sent to lead")
+    expect(result).toContain("Message queued for lead")
   })
 
   test("uses persisted lead_status so a busy lead is not woken", async () => {

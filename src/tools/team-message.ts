@@ -1,7 +1,7 @@
 import type { ToolDeps } from "../types"
 import { resolveRecipientSession } from "../types"
 import { requireTeamMember } from "./shared"
-import { sendMessage, markDelivered, hasReportedCompletion, suppressMessageWake } from "../messaging"
+import { sendMessage, queueDirectMessage, markDelivered, hasReportedCompletion, suppressMessageWake } from "../messaging"
 import { parseModelId, getMemberModel } from "../member-model"
 import { wakeLeadIfPending } from "../wake"
 import { log } from "../log"
@@ -17,7 +17,7 @@ import { log } from "../log"
  */
 export async function executeTeamMessage(
   deps: ToolDeps,
-  args: { to: string; text?: string; approve?: boolean; reject?: string; force?: boolean; model?: string },
+  args: { to: string; request_id?: string; text?: string; approve?: boolean; reject?: string; force?: boolean; model?: string },
   sessionId: string,
 ): Promise<string> {
   const teamInfo = requireTeamMember(deps, sessionId)
@@ -27,6 +27,24 @@ export async function executeTeamMessage(
   }
 
   const senderName = teamInfo.role === "lead" ? "lead" : (teamInfo.memberName ?? "unknown")
+
+  // Both hosts count the persisted message once. Status lookups and
+  // idempotent retries return below without touching the watchdog.
+  function recordActivity() {
+    deps.progressTracker.recordMessage(sessionId)
+    if (args.to !== "lead") deps.progressTracker.recordPeerMessage(sessionId)
+  }
+
+  const requestId = args.request_id
+  let queuedId: string | undefined
+  if (requestId !== undefined) {
+    if (args.approve || args.reject || args.model || args.force) {
+      throw new Error("request_id is only supported for plain messages.")
+    }
+    const queued = queueDirectMessage(deps.db, teamInfo.teamId, senderName, args.to, requestId, args.text)
+    if ("status" in queued) return queued.status
+    queuedId = queued.id
+  }
 
   // In-place model update (lead only). Handled before recipient session
   // resolution so it works even when the member is idle/not in the registry,
@@ -50,6 +68,7 @@ export async function executeTeamMessage(
     // If there's no accompanying message, we're done — the new model applies
     // on the teammate's next natural delivery.
     if (!args.text) {
+      recordActivity()
       return `Updated ${args.to}'s model to ${args.model}. It applies on their next turn.`
     }
   }
@@ -67,14 +86,15 @@ export async function executeTeamMessage(
     if (args.approve || args.reject) {
       throw new Error(`Cannot approve/reject plan for "${args.to}" — they haven't been spawned yet.`)
     }
-    sendMessage(deps.db, {
+    const id = queuedId ?? sendMessage(deps.db, {
       teamId: teamInfo.teamId,
       from: senderName,
       to: args.to,
       content: text,
     })
+    recordActivity()
     log(`team_message:queued from=${senderName} to=${args.to} (recipient not yet spawned)`)
-    return `Message queued for ${args.to} — they haven't been spawned yet. It will be delivered when they join the team.`
+    return `Message queued for ${args.to} — they haven't been spawned yet. Stored as ${id} for team_results.`
   }
   if (!recipientSessionId) throw new Error(`Recipient "${args.to}" not found in team "${teamInfo.teamName}"`)
 
@@ -108,13 +128,14 @@ export async function executeTeamMessage(
     }
   }
 
-  const msgId = sendMessage(deps.db, {
+  const msgId = queuedId ?? sendMessage(deps.db, {
     teamId: teamInfo.teamId,
     from: senderName,
     to: args.to,
     content: messageText,
   })
 
+  recordActivity()
   const isToLead = args.to === "lead"
 
   // Lead-bound messages: store in DB, then wake the lead with a minimal promptAsync.
@@ -136,7 +157,7 @@ export async function executeTeamMessage(
       // not queue a wake for this message after the lead has moved on (#48).
       suppressMessageWake(deps.db, msgId)
       log(`team_message:wake-lead:skip-followup from=${senderName} status=${senderStatus} reported=${alreadyReported}`)
-      return `Message sent to ${args.to}.`
+      return `Message queued for ${args.to} (id=${msgId}).`
     }
 
     log(`team_message:wake-lead from=${senderName} recipientSession=${recipientSessionId}`)
@@ -145,7 +166,7 @@ export async function executeTeamMessage(
     wakeLeadIfPending(deps.client, deps.db, teamInfo.teamId).catch((err) => {
       log(`team_message:wake-lead:failed from=${senderName} err=${err instanceof Error ? err.message : String(err)}`)
     })
-    return `Message sent to ${args.to}.`
+    return `Message queued for ${args.to} (id=${msgId}).`
   }
 
   // Guard: skip promptAsync delivery to teammates who have already reported completion (issue #3),
@@ -157,19 +178,28 @@ export async function executeTeamMessage(
     return `Message stored for ${args.to} (teammate has completed their task — message will not wake them). Pass force:true to re-activate them.`
   }
 
-  // For member-to-member messages, fire-and-forget delivery is safe.
-  // Deliver on the recipient's configured model, if any (#26).
-  const deliveryText = `[Team message from ${senderName}]: ${messageText}`
+  // Keep the tool nonblocking even when the transport never settles.
   const recipientModel = getMemberModel(deps.db, teamInfo.teamId, args.to)
-  deps.client.session.promptAsync({
-    sessionID: recipientSessionId,
-    parts: [{ type: "text", text: deliveryText }],
-    ...(recipientModel ? { model: recipientModel } : {}),
-  }).then(() => {
+  const dispatch = async () => {
+    try {
+      const result = await deps.client.session.promptAsync({
+        sessionID: recipientSessionId,
+        parts: [{ type: "text", text: `[Team message from ${senderName}]: ${messageText}` }],
+        ...(recipientModel ? { model: recipientModel } : {}),
+      })
+      if (result && typeof result === "object") {
+        if ("error" in result && result.error) throw result.error
+        if ("success" in result && result.success === false) throw new Error("Prompt rejected")
+        if ("data" in result && result.data && typeof result.data === "object"
+          && "error" in result.data && result.data.error) throw result.data.error
+      }
+    } catch {
+      deps.db.run("UPDATE team_message SET dispatch_failed = 1 WHERE id = ?", [msgId])
+      log(`team_message:deliver:failed to=${args.to} id=${msgId}`)
+      return
+    }
     markDelivered(deps.db, msgId)
-  }).catch((err) => {
-    log(`team_message:deliver:failed to=${args.to} err=${err instanceof Error ? err.message : String(err)}`)
-  })
-
-  return `Message sent to ${args.to}.`
+  }
+  dispatch().catch(() => log(`team_message:receipt:failed id=${msgId}`))
+  return `Message queued for ${args.to} (id=${msgId}).`
 }
