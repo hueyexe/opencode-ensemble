@@ -1,3 +1,5 @@
+import { executeTeamTasksComplete } from "../../src/tools/team-tasks-complete"
+import { executeTeamShutdown } from "../../src/tools/team-shutdown"
 import { describe, test, expect, beforeEach, afterEach } from "bun:test"
 import { mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -165,6 +167,66 @@ describe("team_spawn", () => {
     expect(text).toContain("team_tasks_complete")
     // Should NOT have the old "STOP" as step 2 without mentioning task completion first
     expect(text).toMatch(/mark.*complete.*team_message/s)
+  })
+
+  describe("explicit assignment lifecycle", () => {
+    async function add(content: string, depends_on: string[] = []) {
+      const result = await executeTeamTasksAdd(deps, { tasks: [{ content, priority: "medium", depends_on }] }, "lead-sess")
+      return result.match(/task_\S+/)![0]!
+    }
+    function state(id: string) {
+      return deps.db.query("SELECT status, assignee FROM team_task WHERE id = ?").get(id)
+    }
+    for (const agent of ["build", "plan", "explore", "custom-reviewer"]) {
+      test(`${agent} can own a task, complete it and unblock a dependent`, async () => {
+        if (agent === "custom-reviewer") {
+          Object.assign(deps.client, { agent: { readOnly: async () => true } })
+        }
+        const id = await add("Review")
+        const next = await add("Integrate", [id])
+        const result = await executeTeamSpawn(deps, {
+          agent, name: "worker", prompt: "Review", claim_task: id, worktree: agent !== "build",
+        }, "lead-sess")
+        expect(state(next)).toEqual({ status: "blocked", assignee: null })
+        expect(state(id)).toEqual({ status: "in_progress", assignee: "worker" })
+        expect(result).toContain(`claimed task: ${id}`)
+        const call = deps.client.calls.find(c => c.method === "session.promptAsync")!
+        const input = call.args[0] as { sessionID: string; parts: Array<{ text: string }> }
+        const text = input.parts[0]!.text
+        expect(text).toContain(`assigned task ${id}`)
+        expect(text).toContain("team_tasks_complete")
+        if (agent !== "build") {
+          const create = deps.client.calls.find(c => c.method === "session.create")!
+          const { permission } = create.args[0] as { permission: unknown[] }
+          for (const tool of ["edit", "bash"]) {
+            expect(permission).toContainEqual({ permission: tool, pattern: "*", action: "deny" })
+          }
+          expect(deps.client.calls.some(c => c.method === "worktree.create")).toBe(false)
+          expect(text).not.toContain("git commit")
+        }
+        await executeTeamTasksComplete(deps, { task_id: id }, input.sessionID)
+        await executeTeamShutdown(deps, { member: "worker", force: true }, "lead-sess")
+        expect(state(id)).toEqual({ status: "completed", assignee: "worker" })
+        expect(state(next)).toEqual({ status: "pending", assignee: null })
+      })
+    }
+    test("closing a read-only worker without completion releases its task only", async () => {
+      const id = await add("Review")
+      const next = await add("Integrate", [id])
+      await executeTeamSpawn(deps, { agent: "plan", name: "worker", prompt: "Review", claim_task: id }, "lead-sess")
+      expect(state(id)).toEqual({ status: "in_progress", assignee: "worker" })
+      await executeTeamShutdown(deps, { member: "worker", force: true }, "lead-sess")
+      expect(state(id)).toEqual({ status: "pending", assignee: null })
+      expect(state(next)).toEqual({ status: "blocked", assignee: null })
+    })
+    test("a blocked read-only claim warns without injecting an assignment", async () => {
+      const id = await add("Integrate", [await add("Review")])
+      const result = await executeTeamSpawn(deps, { agent: "explore", name: "worker", prompt: "Review", claim_task: id }, "lead-sess")
+      expect(result).toContain("could not claim task")
+      expect(state(id)).toEqual({ status: "blocked", assignee: null })
+      const call = deps.client.calls.find(c => c.method === "session.promptAsync")!
+      expect(JSON.stringify(call.args)).not.toContain("You have been assigned task")
+    })
   })
 
   test("claim_task atomically claims the task on the board and includes it in context", async () => {

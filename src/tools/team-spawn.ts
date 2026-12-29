@@ -309,10 +309,11 @@ export async function executeTeamSpawn(
 
   // Auto-claim a task for this teammate when claim_task is provided (issue #27).
   // Claims atomically so a task is never double-assigned when the lead hands out
-  // more tasks than there are teammates. Read-only agents cannot claim tasks.
+  // more tasks than there are teammates.
   let claimedTaskContent: string | null = null
   let claimWarning: string | null = null
-  if (args.claim_task && !isReadOnly) {
+  // Board ownership is independent of permission to edit the workspace.
+  if (args.claim_task) {
     try {
       claimedTaskContent = claimTask(deps.db, teamInfo.teamId, args.claim_task, args.name)
       log(`spawn:claim:ok name=${args.name} task=${args.claim_task}`)
@@ -404,8 +405,10 @@ export async function executeTeamSpawn(
     context.push(
       "3. Send ONE message to the lead using team_message with this format:",
     )
-  } else if (!isReadOnly) {
-    context.push("1. If you claimed a task, mark it complete using team_tasks_complete.")
+  } else if (!isReadOnly || claimedTaskContent) {
+    context.push(isReadOnly
+      ? `1. Only after successful work, call team_tasks_complete with task_id "${args.claim_task}". If work or completion fails, report the failure to the lead instead of claiming success.`
+      : "1. If you claimed a task, mark it complete using team_tasks_complete.")
     context.push(
       "2. Send ONE message to the lead using team_message with this format:",
     )
@@ -424,7 +427,7 @@ export async function executeTeamSpawn(
     context.push(`<branch>${worktreeBranch}</branch>`)
   }
   context.push("</task-result>")
-  const lastStep = !isReadOnly && worktreeBranch ? "4" : !isReadOnly ? "3" : "2"
+  const lastStep = !isReadOnly && worktreeBranch ? "4" : !isReadOnly || claimedTaskContent ? "3" : "2"
   context.push(
     `${lastStep}. STOP. Do not send follow-up confirmations, status updates, or 'standing by' messages.`,
     "",
